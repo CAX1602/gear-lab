@@ -6,6 +6,7 @@ import {
   meshPhase
 } from './gear-geometry.js';
 import { createGearGeometry, exportBinarySTL, analyzeWatertight } from './solid.js';
+import { buildGearDXF } from './dxf-export.js';
 
 const TAU = Math.PI * 2;
 const $ = (id) => document.getElementById(id);
@@ -910,6 +911,13 @@ $('panelToggle').addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (!$('swGuideModal').hidden) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeSwModal();
+    }
+    return;
+  }
   if (e.target instanceof Element && e.target.closest('button, input, textarea, select')) return;
   if (e.code === 'Space') {
     e.preventDefault();
@@ -929,6 +937,79 @@ window.addEventListener('keydown', (e) => {
     mainMat.wireframe = state.wireframe;
     pinionMat.wireframe = state.wireframe;
   }
+});
+
+function dxfFilenameFor(profile) {
+  const m = profile.metrics;
+  const helixTag = m.helixAngle ? `-beta${m.helixAngle}` : '';
+  return `gear-sketch${helixTag}-z${m.teeth}-m${m.module}-b${m.thickness}.dxf`;
+}
+
+function openSwGuide(meta, filename) {
+  const m = mainProfile.metrics;
+  const isH = Math.abs(m.helixAngle) > 1e-6;
+  $('swFileName').textContent = filename;
+  document.querySelectorAll('.swThicknessInline').forEach((el) => { el.textContent = String(m.thickness); });
+  $('swDxfSummary').innerHTML =
+    `已按毫米单位导出（${meta.entityCount} 个草图实体，渐开线用平滑样条）：` +
+    `齿数 <b>${m.teeth}</b> · 模数 <b>${m.module} mm</b> · 压力角 <b>${m.pressureAngle}°</b> · ` +
+    `分度圆 <b>⌀${(m.rp * 2).toFixed(1)} mm</b> · 齿顶圆 <b>⌀${(m.ra * 2).toFixed(1)} mm</b> · ` +
+    `中心孔 <b>⌀${m.bore} mm</b> · 齿宽 <b>${m.thickness} mm</b>`;
+
+  if (isH) {
+    $('swBossStep').innerHTML =
+      `<b>先拉出齿顶圆毛坯 / 做直孔</b>：点 <b>特征 → 拉伸凸台/基体</b> 把圆柱毛坯拉伸到齿宽 <b class="swThicknessInline">${m.thickness}</b> mm；` +
+      `中心孔和键槽用 <b>拉伸切除</b> 做直的通孔（斜齿轮的孔是沿轴直穿的，不要随齿一起扭成螺旋孔）。`;
+  } else {
+    $('swBossStep').innerHTML =
+      `<b>改厚度 / 拉出 3D 零件</b>：点 <b>特征 → 拉伸凸台/基体</b>，拉伸深度填 <b class="swThicknessInline">${m.thickness}</b> mm（内环会自动留成通孔）。以后改厚度直接改拉伸深度。`;
+  }
+
+  const hNote = $('swHelixNote');
+  if (isH) {
+    hNote.hidden = false;
+    hNote.textContent =
+      `注意：当前是斜齿轮（螺旋角 ${m.helixAngle > 0 ? '+' : ''}${m.helixAngle}°，${m.handLabel}），这份 DXF 是中间截面齿廓，` +
+      `不能直接直线拉伸当成斜齿轮（拉出来会是直齿）！导程 L ≈ ${m.lead.toFixed(1)} mm（做螺旋线时的螺距，旋向选${m.handLabel}）。` +
+      `最稳妥的做法：用圆柱拉伸齿顶圆毛坯（⌀${(m.ra * 2).toFixed(1)} mm、厚 ${m.thickness} mm）+ 拉伸切除做直孔键槽，再沿螺旋线做扫描齿槽并圆周阵列；` +
+      `只是想快速拉出可改实体的话，把螺旋角调回 0° 导出直齿轮草图最省事。`;
+  } else {
+    hNote.hidden = true;
+    hNote.textContent = '';
+  }
+  $('swGuideModal').hidden = false;
+}
+
+function closeSwModal() {
+  $('swGuideModal').hidden = true;
+}
+
+function exportDXF() {
+  try {
+    const { text, meta } = buildGearDXF(mainProfile);
+    const filename = dxfFilenameFor(mainProfile);
+    const blob = new Blob([text], { type: 'application/dxf;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    openSwGuide(meta, filename);
+  } catch (err) {
+    console.error(err);
+    showToast('DXF 导出失败，请重试');
+  }
+}
+
+$('exportDxf').addEventListener('click', exportDXF);
+$('exportDxfMobile').addEventListener('click', exportDXF);
+$('redownloadDxf').addEventListener('click', exportDXF);
+$('closeSwModal').addEventListener('click', closeSwModal);
+$('swGuideModal').addEventListener('click', (e) => {
+  if (e.target === $('swGuideModal')) closeSwModal();
 });
 
 let toastTimer = 0;
@@ -1190,5 +1271,8 @@ window.__GEAR_LAB__ = {
   },
   exportSTLBytes() {
     return exportBinarySTL(mainMesh.geometry);
+  },
+  exportDXFText() {
+    return buildGearDXF(mainProfile).text;
   }
 };

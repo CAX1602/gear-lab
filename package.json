@@ -6,7 +6,7 @@
   "description": "Offline interactive involute spur gear modeling lab",
   "scripts": {
     "build": "node build.mjs",
-    "test": "npm run build && node test/qa.mjs && node test/mobile-touch-qa.mjs"
+    "test": "npm run build && node test/qa.mjs && node test/mobile-touch-qa.mjs && node test/dxf-qa.mjs"
   },
   "dependencies": {
     "three": "^0.170.0"

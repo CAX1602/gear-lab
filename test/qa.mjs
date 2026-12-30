@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchBrowser } from './cdp.mjs';
 import { runMathTests, analyzeBinarySTL } from './math-qa.mjs';
+import { makeDxfAuditCase } from './dxf-qa.mjs';
+import { execFileSync } from 'node:child_process';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const standalone = path.resolve(root, '..', 'gear-lab.html');
@@ -440,6 +442,89 @@ async function main() {
     assert.match(await s.evaluate(`document.getElementById('toast').textContent`), /毫米/);
     console.log('   下载 STL 核验通过:', JSON.stringify({ file: path.basename(stlPath), bytes: stlBuf.byteLength, ...bounds }));
 
+    console.log('7b 导出 DXF：真实下载、弹窗提示、移动端外不越界与 ezdxf 独立审计…');
+    const dxfAuditCases = [];
+    for (const [kind, presetSel, raw, expectedName] of [
+      ['spur', '[data-preset="classic"]', { teeth: 24, module: 4, helixAngle: 0, pressureAngle: 20, thickness: 18, bore: 20, spokes: 5, keyway: true }, 'gear-sketch-z24-m4-b18.dxf'],
+      ['helical', '[data-preset="helical"]', { teeth: 28, module: 3, helixAngle: 20, pressureAngle: 20, thickness: 28, bore: 22, spokes: 5, keyway: true }, 'gear-sketch-beta20-z28-m3-b28.dxf']
+    ]) {
+      await s.realClick(presetSel);
+      await s.sleep(120);
+      await s.evaluate('window.__GEAR_LAB__.setParams({ autoSpin: false }, "reset")');
+      const prevTarget = path.join(downloadDir, expectedName);
+      if (fs.existsSync(prevTarget)) fs.rmSync(prevTarget, { force: true });
+      const expectedText = await s.evaluate('window.__GEAR_LAB__.exportDXFText()');
+      await s.realClick('#exportDxf');
+      const targetDxf = path.join(downloadDir, expectedName);
+      let okFile = false;
+      for (let i = 0; i < 100; i++) {
+        if (fs.existsSync(targetDxf)) {
+          const s1 = fs.statSync(targetDxf).size;
+          await s.sleep(180);
+          if (s1 > 5000 && s1 === fs.statSync(targetDxf).size) {
+            okFile = true;
+            break;
+          }
+        }
+        await s.sleep(100);
+      }
+      assert(okFile && fs.existsSync(targetDxf), `${kind} 点击导出 DXF 未生成完整下载文件`);
+      const downloadedText = fs.readFileSync(targetDxf, 'utf8');
+      assert.equal(downloadedText, expectedText, `${kind} 下载的 DXF 内容与页面生成内容不一致`);
+
+      const modalState = await s.evaluate(`(() => {
+        const m = document.getElementById('swGuideModal');
+        const card = m.querySelector('.modal-card').getBoundingClientRect();
+        const btn = document.getElementById('closeSwModal');
+        const br = btn.getBoundingClientRect();
+        return {
+          open: !m.hidden,
+          thickness: document.querySelector('.swThicknessInline').textContent,
+          bossText: document.getElementById('swBossStep').textContent,
+          fileName: document.getElementById('swFileName').textContent,
+          helixNoteShown: !document.getElementById('swHelixNote').hidden,
+          helixNoteText: document.getElementById('swHelixNote').textContent,
+          modalText: m.textContent,
+          rect: { left: card.left, right: card.right, top: card.top, bottom: card.bottom },
+          closeHit: (() => { const h = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2); return h === btn || btn.contains(h); })()
+        };
+      })()`);
+      assert(modalState.open, `${kind} 导出后未弹出 SolidWorks 引导窗口`);
+      assert.equal(modalState.fileName, expectedName);
+      assert.equal(modalState.thickness, String(raw.thickness));
+      assert.equal(modalState.helixNoteShown, kind === 'helical');
+      assert.match(modalState.modalText, /导入为参考/);
+      assert.match(modalState.modalText, /毫米/);
+      assert(modalState.closeHit, `${kind} 弹窗关闭按钮被遮挡`);
+      assert(modalState.rect.left >= 0 && modalState.rect.right <= 1440 && modalState.rect.top >= 0 && modalState.rect.bottom <= 900, `${kind} 弹窗超出视口`);
+      if (kind === 'spur') {
+        await s.screenshot(path.join(artifacts, '09-dxf-modal-spur.png'));
+      } else {
+        assert.match(modalState.bossText, /毛坯/);
+        assert.match(modalState.bossText, /拉伸切除/);
+        assert.match(modalState.helixNoteText, /导程/);
+        assert.match(modalState.helixNoteText, /不能直接直线拉伸/);
+        await s.screenshot(path.join(artifacts, '10-dxf-modal-helical.png'));
+      }
+      await s.realClick('#closeSwModal');
+      assert.equal(await s.evaluate(`document.getElementById('swGuideModal').hidden`), true, `${kind} 点击「知道了」后弹窗未关闭`);
+
+      const auditCase = makeDxfAuditCase(`browser-download-${kind}`, raw);
+      auditCase.dxfPath = targetDxf;
+      dxfAuditCases.push(auditCase);
+    }
+    const dlManifestPath = path.join(downloadDir, 'downloaded-dxf-audit.json');
+    fs.writeFileSync(dlManifestPath, JSON.stringify(dxfAuditCases), 'utf-8');
+    const dlPyOut = execFileSync('D:\\Python\\python.exe', ['-I', path.join(root, 'test', 'dxf-audit.py'), dlManifestPath], {
+      encoding: 'utf8',
+      timeout: 120000,
+      maxBuffer: 8 * 1024 * 1024
+    }).trim();
+    const dlAuditResults = JSON.parse(dlPyOut);
+    assert.equal(dlAuditResults.length, 2);
+    const dxfDownloadSummary = dxfAuditCases.map((c) => ({ file: path.basename(c.dxfPath), bytes: fs.statSync(c.dxfPath).size }));
+    console.log('   浏览器下载的两份 DXF 均通过 ezdxf 审计:', JSON.stringify(dxfDownloadSummary));
+
     console.log('8/8 手机视口（390×844）重载与面板开合、按钮惯性…');
     await s.setViewport(390, 844, 1);
     await s.send('Page.reload', { ignoreCache: true });
@@ -504,6 +589,7 @@ async function main() {
       coastOmegaAfterFlick: Number(stAfterDrag.coastOmega.toFixed(3)),
       pairSpeedRatio: Number((-dP / dM).toFixed(4)),
       helicalStl: helicalStlInfo,
+      dxfDownloads: dxfDownloadSummary,
       stlBytes: stlBuf.byteLength,
       stlTriangles: stlManifold.triCount,
       screenshots: fs.readdirSync(artifacts).filter((f) => f.endsWith('.png')).sort(),

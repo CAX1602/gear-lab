@@ -139,6 +139,24 @@ async function runTouchSuite(browser, label) {
   await tapSelector('#panelToggle');
   assert.equal((await getState()).panelCollapsed, false, `${label} 触摸点击「参数」未展开面板`);
   await sleep(250);
+
+  // 手机面板顶部「导出 DXF 草图」按钮触摸导出与弹窗开合
+  const mDlDir = path.join(artifacts, label.includes('鸿蒙') ? 'm-dl-harmony' : 'm-dl-android');
+  fs.rmSync(mDlDir, { recursive: true, force: true });
+  fs.mkdirSync(mDlDir, { recursive: true });
+  await s.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: mDlDir });
+  await s.evaluate(`document.querySelector('.panel-scroll').scrollTop = 0`);
+  await sleep(100);
+  await tapSelector('#exportDxfMobile');
+  assert.equal(await s.evaluate(`!document.getElementById('swGuideModal').hidden`), true, `${label} 手机导出 DXF 后未弹引导窗`);
+  const mCard = await s.evaluate(`(() => { const r = document.querySelector('.sw-modal').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`);
+  assert(mCard.left >= 0 && mCard.right <= 390 && mCard.top >= 0 && mCard.bottom <= 844, `${label} 手机 DXF 弹窗超出屏幕: ${JSON.stringify(mCard)}`);
+  await s.screenshot(path.join(artifacts, label.includes('鸿蒙') ? '12b-mobile-harmony-dxf-modal.png' : '12b-mobile-dxf-modal.png'));
+  await tapSelector('#closeSwModal');
+  assert.equal(await s.evaluate(`document.getElementById('swGuideModal').hidden`), true, `${label} 手机关闭 DXF 弹窗失败`);
+  await sleep(250);
+  assert(fs.readdirSync(mDlDir).some((f) => f.endsWith('.dxf')), `${label} 手机点击导出未下载到 DXF 文件`);
+  fs.rmSync(mDlDir, { recursive: true, force: true });
   const metricsBeforeScroll = await s.evaluate(`(() => {
     const el = document.querySelector('.panel-scroll');
     return { sh: el.scrollHeight, ch: el.clientHeight, st: el.scrollTop };

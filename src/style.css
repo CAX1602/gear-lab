@@ -408,6 +408,53 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: 0.45; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+.dxf-top-btn { border-color: rgba(98, 200, 232, 0.42); color: #a9e3f7; }
+.panel-export-bar { display: none; padding: 10px 0 2px; }
+.wide-btn { width: 100%; }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(4, 8, 14, 0.64);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal-card {
+  width: min(100%, 580px);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: rgba(18, 27, 40, 0.98);
+  border: 1px solid rgba(175, 205, 235, 0.2);
+  border-radius: 18px;
+  padding: 20px 22px 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+.modal-card h3 { margin: 0 0 8px; font-size: 17px; color: #f4f7fb; }
+.modal-card h4 { margin: 13px 0 6px; font-size: 12.5px; color: var(--amber); }
+.sw-summary { margin: 0; font-size: 12px; line-height: 1.65; color: #cdd8e6; background: rgba(98, 200, 232, 0.07); border-radius: 9px; padding: 9px 11px; }
+.sw-summary b { color: #fff; }
+.sw-steps { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.7; color: #cbd6e4; }
+.sw-steps li { margin-bottom: 4px; }
+.sw-steps b { color: #f2f6fc; }
+.mono { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+.warn-text { color: #ff9b8f !important; }
+.sw-helix-note {
+  margin-top: 11px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(242, 180, 87, 0.1);
+  border: 1px solid rgba(242, 180, 87, 0.32);
+  color: #ffd594;
+}
+.sw-modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+
 @media (pointer: coarse) {
   input[type="range"] { height: 26px; }
   input[type="range"]::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -7px; }
@@ -429,7 +476,8 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: 0.45; }
   .brand p { display: none; }
   .top-actions { gap: 5px; }
   .top-actions .btn { padding: 7px 9px; font-size: 11.5px; }
-  #resetView { display: none; }
+  #resetView, #exportDxf { display: none; }
+  .panel-export-bar { display: block; }
   .panel-toggle { display: inline-block; border-color: rgba(242, 180, 87, 0.4); color: var(--amber); }
 
   .control-panel {

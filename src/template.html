@@ -40,6 +40,7 @@
       <div class="top-actions">
         <span class="live-chip"><i></i>毫米制 · 封闭实体</span>
         <button id="resetView" class="btn ghost" type="button" title="重置视角（R）">重置视角</button>
+        <button id="exportDxf" class="btn dxf-top-btn" type="button" title="导出 2D 齿廓 DXF 草图，可在 SolidWorks 里拉伸并修改（毫米单位）">导出 DXF</button>
         <button id="exportStl" class="btn primary" type="button" title="导出当前主齿轮的 STL 文件，可导入切片软件">导出 STL</button>
         <button id="panelToggle" class="btn ghost panel-toggle" type="button" aria-expanded="true" aria-controls="controlPanel">参数</button>
       </div>
@@ -47,6 +48,9 @@
 
     <aside id="controlPanel" class="panel control-panel" aria-label="参数控制台">
       <div class="panel-scroll">
+        <div class="panel-export-bar">
+          <button id="exportDxfMobile" class="btn wide-btn" type="button">导出 DXF 草图（SolidWorks 改模型）</button>
+        </div>
         <section class="section motion-section">
           <div class="section-head">
             <h2>运动控制</h2>
@@ -159,6 +163,35 @@
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div id="swGuideModal" class="modal-backdrop" hidden>
+      <div class="modal-card sw-modal" role="dialog" aria-modal="true" aria-labelledby="swGuideTitle">
+        <h3 id="swGuideTitle">DXF 已导出 · 给 SolidWorks 改模型用</h3>
+        <p id="swDxfSummary" class="sw-summary"></p>
+
+        <h4>① 在 SolidWorks 里导入成可编辑草图</h4>
+        <ol class="sw-steps">
+          <li>点 <b>文件 → 打开</b>，文件类型选 <b>Autodesk AutoCAD 文件 (*.dwg;*.dxf)</b>，选刚下载的 <b class="mono" id="swFileName"></b>。</li>
+          <li>在「DXF/DWG 输入向导」里选 <b>输入到新零件为 → 2D 草图</b>。<b class="warn-text">不要勾「导入为参考」</b>（参考草图在 SW 里不能直接编辑）。</li>
+          <li>点 <b>下一步</b>，「输入数据的单位」选 <b>毫米</b>；「输入图层」保持 <b>所有图层</b>（所有轮廓在同一图层，不会被拆成多张草图）。然后直接点 <b>完成</b>。</li>
+          <li>完成后草图里已经带好：外齿廓（平滑样条曲线，不是碎折线）、中心孔、键槽和轮辐窗闭环。</li>
+        </ol>
+
+        <h4>② 怎么改模型</h4>
+        <ul class="sw-steps">
+          <li id="swBossStep"><b>改厚度 / 拉出 3D 零件</b>：点 <b>特征 → 拉伸凸台/基体</b>，拉伸深度填 <b class="swThicknessInline"></b> mm（内环会自动留成通孔）。以后改厚度直接改拉伸深度。</li>
+          <li><b>改孔径 / 键槽</b>：双击特征树里那张草图进入编辑，选中圆或直线直接改尺寸；退出草图后重建拉伸即可。</li>
+          <li><b>改齿数 / 模数 / 螺旋角</b>：DXF 里的齿形是样条曲线，改一个齿不会自动排满整圈——回这个网页拖滑块再导一次 DXF 最省事。</li>
+        </ul>
+
+        <div id="swHelixNote" class="sw-helix-note" hidden></div>
+
+        <div class="sw-modal-actions">
+          <button id="redownloadDxf" class="btn ghost" type="button">再下载一次 DXF</button>
+          <button id="closeSwModal" class="btn primary" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
   </div>
   <script>/*__INLINE_JS__*/</script>
 </body>
