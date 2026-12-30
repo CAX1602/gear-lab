@@ -89,6 +89,79 @@ for (const cfg of SLIDERS) {
   });
 }
 
+const panelScrollEl = document.querySelector('.panel-scroll');
+function setupTouchRange(input) {
+  let ts = null;
+  let suppressUntil = 0;
+  const stepCfg = () => ({
+    min: Number(input.min),
+    max: Number(input.max),
+    step: Number(input.step) || 1
+  });
+  const snap = (v) => {
+    const { min, max, step } = stepCfg();
+    return Math.min(max, Math.max(min, Number((Math.round(v / step) * step).toFixed(4))));
+  };
+  const emit = (v) => {
+    input.value = String(v);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  input.addEventListener('touchstart', (e) => {
+    if (input.disabled || e.touches.length !== 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const t = e.touches[0];
+    ts = { id: t.identifier, x0: t.clientX, y0: t.clientY, v0: Number(input.value), mode: null, scrollTop0: panelScrollEl.scrollTop };
+  }, { passive: false });
+
+  input.addEventListener('touchmove', (e) => {
+    if (!ts) return;
+    const t = Array.from(e.touches).find((p) => p.identifier === ts.id);
+    if (!t) return;
+    e.preventDefault();
+    const dx = t.clientX - ts.x0;
+    const dy = t.clientY - ts.y0;
+    if (!ts.mode) {
+      if (Math.hypot(dx, dy) < 8) return;
+      ts.mode = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'slider' : 'scroll';
+    }
+    if (ts.mode === 'slider') {
+      const rect = input.getBoundingClientRect();
+      const usable = Math.max(40, rect.width - 20);
+      const { min, max } = stepCfg();
+      emit(snap(ts.v0 + (dx / usable) * (max - min)));
+    } else {
+      panelScrollEl.scrollTop = ts.scrollTop0 - dy;
+    }
+  }, { passive: false });
+
+  const finish = (e) => {
+    if (!ts) return;
+    if (e.cancelable) e.preventDefault();
+    if (e.type === 'touchend' && !ts.mode) {
+      const t = e.changedTouches[0];
+      if (t) {
+        const rect = input.getBoundingClientRect();
+        const ratio = Math.min(1, Math.max(0, (t.clientX - rect.left - 10) / Math.max(40, rect.width - 20)));
+        const { min, max } = stepCfg();
+        emit(snap(min + ratio * (max - min)));
+      }
+    }
+    suppressUntil = performance.now() + 400;
+    ts = null;
+  };
+  input.addEventListener('touchend', finish, { passive: false });
+  input.addEventListener('touchcancel', finish, { passive: false });
+  input.addEventListener('click', (e) => {
+    if (performance.now() < suppressUntil) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+}
+for (const input of sliderInputs.values()) setupTouchRange(input);
+
 const canvas = $('sceneCanvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -611,15 +684,42 @@ function pickGear(clientX, clientY) {
   return hits.length ? hits[0].object : null;
 }
 
-function pointerGearAngle(clientX, clientY, kind) {
+function pickDragKind(clientX, clientY) {
   setRayFromClient(clientX, clientY);
   const p = raycaster.ray.intersectPlane(dragPlane, tmpPoint);
-  if (!p) return null;
-  const cx = kind === 'pinion' ? pinionMesh.position.x : 0;
-  const cy = kind === 'pinion' ? pinionMesh.position.y : 0;
-  const dx = p.x - cx;
-  const dy = p.y - cy;
-  return { angle: Math.atan2(dy, dx), radius: Math.hypot(dx, dy), point: { x: p.x, y: p.y } };
+  if (p) {
+    const rMain = mainProfile.metrics.ra * 1.04;
+    const candidates = [];
+    const dMain = Math.hypot(p.x, p.y) / rMain;
+    if (dMain <= 1) candidates.push({ kind: 'main', ratio: dMain });
+    if (state.pairEnabled && pinionProfile) {
+      const rPin = pinionProfile.metrics.ra * 1.04;
+      const dPin = Math.hypot(p.x - pinionMesh.position.x, p.y - pinionMesh.position.y) / rPin;
+      if (dPin <= 1) candidates.push({ kind: 'pinion', ratio: dPin });
+    }
+    if (candidates.length) {
+      candidates.sort((a, b) => a.ratio - b.ratio);
+      return candidates[0].kind;
+    }
+  }
+  const hit = pickGear(clientX, clientY);
+  return hit ? (hit === pinionMesh ? 'pinion' : 'main') : null;
+}
+
+function createDragTrack(kind, clientX, clientY) {
+  const centerWorld = kind === 'pinion' ? pinionMesh.position.clone() : new THREE.Vector3(0, 0, 0);
+  const cScreen = toScreen(centerWorld);
+  const ox = clientX - cScreen.x;
+  const oy = clientY - cScreen.y;
+  const rPx = Math.hypot(ox, oy);
+  let tx = 1;
+  let ty = 0;
+  if (rPx > 24) {
+    tx = oy / rPx;
+    ty = -ox / rPx;
+  }
+  const leverPx = THREE.MathUtils.clamp(Math.max(rPx, 46), 46, 180);
+  return { startX: clientX, startY: clientY, tx, ty, leverPx, lastAccum: 0 };
 }
 
 let drag = null;
@@ -656,17 +756,14 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  const hit = pickGear(e.clientX, e.clientY);
-  if (!hit) return;
-  const kind = hit === pinionMesh ? 'pinion' : 'main';
-  const pa = pointerGearAngle(e.clientX, e.clientY, kind);
+  const kind = pickDragKind(e.clientX, e.clientY);
+  if (!kind) return;
   controls.enabled = false;
   state.coastOmega = 0;
   drag = {
     pointerId: e.pointerId,
     kind,
-    lastAngle: pa ? pa.angle : 0,
-    lastClientX: e.clientX,
+    ...createDragTrack(kind, e.clientX, e.clientY),
     lastTime: performance.now(),
     velocity: 0
   };
@@ -692,29 +789,24 @@ canvas.addEventListener('pointermove', (e) => {
   }
 
   if (drag && e.pointerId === drag.pointerId) {
-    const pa = pointerGearAngle(e.clientX, e.clientY, drag.kind);
     const now = performance.now();
     const dt = Math.max((now - drag.lastTime) / 1000, 0.004);
-    let delta = null;
-    if (pa && pa.radius > mainProfile.metrics.module * 1.6) {
-      delta = Math.atan2(Math.sin(pa.angle - drag.lastAngle), Math.cos(pa.angle - drag.lastAngle));
-    } else {
-      delta = (e.clientX - drag.lastClientX) * 0.009;
-    }
-    const dMaster = drag.kind === 'main' ? delta : -delta * (mainProfile.metrics.teeth / pinionProfile.metrics.teeth);
+    const accum = ((e.clientX - drag.startX) * drag.tx + (e.clientY - drag.startY) * drag.ty) / drag.leverPx;
+    const deltaGear = accum - drag.lastAccum;
+    drag.lastAccum = accum;
+    const dMaster = drag.kind === 'main'
+      ? deltaGear
+      : -deltaGear * (pinionProfile.metrics.teeth / mainProfile.metrics.teeth);
     state.masterAngle += dMaster;
     applyRotation();
     const instOmega = dMaster / dt;
     drag.velocity = drag.velocity * 0.5 + instOmega * 0.5;
-    if (pa) drag.lastAngle = pa.angle;
-    drag.lastClientX = e.clientX;
     drag.lastTime = now;
     return;
   }
 
   if (e.pointerType === 'mouse' && e.buttons === 0) {
-    const hit = pickGear(e.clientX, e.clientY);
-    canvas.style.cursor = hit ? 'grab' : '';
+    canvas.style.cursor = pickDragKind(e.clientX, e.clientY) ? 'grab' : '';
   }
 });
 
@@ -984,8 +1076,18 @@ function animate(now) {
   }
 }
 
+function syncHintText() {
+  const pill = document.querySelector('.hint-pill');
+  if (window.innerWidth <= 860) {
+    pill.innerHTML = '<span><b>按住齿轮任意位置</b> 拨动 / 甩动</span><i></i><span><b>拖空白</b> 转视角</span><i></i><span><b>双指</b> 缩放</span>';
+  } else {
+    pill.innerHTML = '<span><b>按住齿轮</b> 手拨 / 甩动</span><i></i><span><b>拖动空白</b> 环绕视角</span><i></i><span><b>滚轮</b> 缩放</span><i class="wide-only"></i><span class="wide-only"><b>空格</b> 暂停</span>';
+  }
+}
+
 function onResize() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
+  syncHintText();
   if (mainProfile) {
     applyViewOffset();
     frameCamera.prevFit = lastFitDistance;
@@ -1012,6 +1114,7 @@ window.__GEAR_LAB__ = {
       transverseModule: m.transverseModule,
       overlapAxial: m.overlapAxial,
       zMin: m.zMin,
+      activeTouchCount: activeTouches.size,
       pinionSpokes: pinionProfile ? pinionProfile.metrics.effectiveSpokes : null,
       pinionVisible: pinionMesh.visible,
       pinionAngleRad: pinionMesh.rotation.z,
@@ -1068,7 +1171,7 @@ window.__GEAR_LAB__ = {
     for (const [fx, fy] of candidates) {
       const x = window.innerWidth * fx;
       const y = window.innerHeight * fy;
-      if (document.elementFromPoint(x, y) === canvas && !pickGear(x, y)) return { x, y };
+      if (document.elementFromPoint(x, y) === canvas && !pickDragKind(x, y)) return { x, y };
     }
     return null;
   },
