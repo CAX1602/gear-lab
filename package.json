@@ -1,0 +1,17 @@
+{
+  "name": "gear-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline interactive involute spur gear modeling lab",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run build && node test/qa.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}
